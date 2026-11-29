@@ -1,102 +1,48 @@
-# Cloud-Computing
+# Online Book Store on AWS
 
-## Objective
- Deploying a web application on AWS-EC2
+**A Spring Boot web app on a production-style AWS stack.** It runs on an auto-scaled EC2 fleet behind a load balancer, built from Packer golden images, deployed with CircleCI and CodeDeploy, monitored with CloudWatch, and uses a serverless password-reset flow (SNS → Lambda → SES, with DynamoDB).
 
-*Tools and Technologies*
+> Built for Northeastern University's CSYE 6225 cloud computing course (Summer 2020).
 
-  <table>
-    <thead>
-      <tr>
-        <th>Category</th>
-        <th>AWS Services & Technologies</th>
-      </tr>
-    </thead>
-    <tbody>
-        <tr>
-            <td>Web Application</td>
-            <td>Java, MySQL, Hibernate ORM,Shell Scripts, AWS-SDK</td>
-        </tr>
-        <tr>
-            <td>Infrastructure</td>
-            <td>VPC, ELB, RDS, Lambda, DynamoDB, Route53, Terraform</td>
-        </tr>
-         <tr>
-            <td>Metrics & Logging Service</td>
-            <td>statsD, AWS Cloud-Watch, Log4js, Cloud-Watch Alarm </td>
-        </tr>
-         <tr>
-            <td>Lambda & Notification Mechanism</td>
-            <td>Lambda,SNS, SES </td>
-        </tr>
-          <tr>
-            <td>CI/CD Pipeline</td>
-            <td>Circle CI, AWS Code Deploy, Packer</td>
-        </tr>
-       <tr>
-            <td>Security</td>
-            <td>SSL/TLS , RDS Encryption</td>
-        </tr>
-    </tbody>
-  </table>
-  
+## Architecture
 
-## Architecture Design
+![AWS architecture](AWSArchitecture.png)
 
-![](AWSArchitecture.png)
+| Area | Services and tools |
+| --- | --- |
+| Web application | Java, Spring Boot, Hibernate ORM, MySQL on RDS (encrypted), Bcrypt, Basic auth, Mockito |
+| Infrastructure | Terraform: custom VPC and networking, Elastic Load Balancer, Auto Scaling group, RDS, IAM roles and policies, Route 53, SNS, SES |
+| Golden images | HashiCorp Packer AMIs with the JDK, CodeDeploy agent and CloudWatch agent, shared across AWS accounts |
+| CI/CD | CircleCI runs the tests and builds the artifact, uploads it to S3, and triggers an in-place AWS CodeDeploy rollout across the Auto Scaling group |
+| Observability | StatsD metrics (API hit counts, response times), application logs shipped to CloudWatch, CPU alarms that scale the Auto Scaling group |
+| Serverless | Password reset: the app publishes to SNS, a Lambda function emails the reset link via SES and stores the token in DynamoDB with a 15-minute TTL |
+| Security | SSL/TLS, encrypted RDS storage, no credentials in code (instances receive DB settings as environment variables from Terraform) |
 
-## Infrastructure - Terraform 
+## Repository layout
 
-* created custom VPC with network setup using Terraform Script
-* Attached Load balancers, auto scaling groups, SES and SNS services
-* Created necessary service roles and policies for AWS resources
-* Implemented Lambda function for emailing service 
+| Folder | Contents |
+| --- | --- |
+| [`webapp`](webapp) | Spring Boot application, CodeDeploy `appspec.yml` and hooks, JMeter load-test plan |
+| [`infrastructure`](infrastructure) | Terraform for the whole AWS environment |
+| [`ami`](ami) | Packer template and its CircleCI pipeline |
+| [`faas`](faas) | Password-reset Lambda function and its CircleCI pipeline |
 
-## AMI - Hashicorp Packer ( CI/CD Pipeline )
+## Deployment pipeline
 
-* Automated AMI creation using Hashicorp packer
-* Created AMI template to share the image between multiple AWS accounts
-* Created golden images by adding provisioners to boostrap instances with - JDK, Code deploy and Cloud watch agent
+![CodeDeploy flow](CodeDeployment.png)
 
-## AWS Code Deployment (CI/CD Pipeline )
+1. A merge to the web app triggers CircleCI, which runs the tests in a Docker build container and produces the artifact.
+2. The artifact is copied to S3, and a CodeDeploy deployment rolls it out in place to the instances in the Auto Scaling group. Lifecycle hooks manage traffic during the rollout.
+3. The AMI and Lambda function have their own CircleCI pipelines.
 
-* Integrated Github repository with Circle-CI for continuous Integration
-* Bootstrapped circle CI container with docker image to run the test cases and generate new code artifact
-* Artifact is copied to S3 bucket and code deployement is triggered on running instances of autoscaling group
-* In-Place deployment configuration hooks are placed for routing the traffic during deployment
+## Configuration
 
-![](CodeDeployment.png)
+The app reads its database settings from environment variables, which Terraform's launch configuration writes on each instance: `DBendpoint`, `DBname`, `DBusername`, `DBpassword`. CircleCI pipelines take AWS credentials from project environment variables (`ACCESS_KEY`, `SECRET_KEY`).
 
-## Logging & Alerting - Cloud Watch Services
+## Load testing
 
-* Embedded statD to collect various metrics such as counter for APIs hits and API response time etc
-* Logged the info, errors and warnings using log4js and further mounted them in AWS cloud-watch for analysis
-* Implemented CPU Utilization based alarms for changing number of instances in auto scaling group
+The JMeter plan is in [`webapp/jmeter`](webapp/jmeter). Open it in JMeter and point it at the load balancer.
 
-## Faas (Serverless Computing) - Lambda 
+## License
 
-* Implemented pub/sub mechanism with SNS and Lambda function
-* when user requesting for password reset, message is published on SNS Topic
-* Once message is published to SNS Topic, subscribed lambda function is trigged 
-* Lambda delivers password reset link email to requesting user and saves the entry in Dynamo DB with TTL of 15 minutes
-
-## Webapp -Online Book Store
-
-API Impementation with `Spring Boot and Hibernate ORM`
-Programming language : `Java`
-
-External Libraries used:
-1. UUID - for generating tokens
-2. Bcrypt - for hashing out the passwords
-3. basic-auth - Authentication module 
-4. Hibernate - ORM for Java
-5. mysql - dialect for hibernate
-6. mockito - for integration testing in java
-
-### Build & Deployment
-* The application runs on AWS Cloud EC2 instance and is deployed via CircleCI pipe-line
-* As soon as there is a merge take place to the webapp repository, the build gets triggered and deployment takes place in AWS account
-
-### Load Testing
-* Load testing is done by JMeter, download JMeter from offical website and run the jmx script
-* Script is available in webapp folder  
+[MIT](LICENSE)
