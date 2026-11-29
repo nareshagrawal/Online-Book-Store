@@ -6,7 +6,30 @@
 
 ## Architecture
 
-![AWS architecture](AWSArchitecture.png)
+```mermaid
+flowchart LR
+    user(["Users"]) -->|"HTTPS"| r53["Route 53"]
+    r53 --> alb
+
+    subgraph vpc["VPC (Terraform)"]
+        direction LR
+        alb["Application Load Balancer<br/>HTTPS listener"] --> app["EC2 Auto Scaling group<br/>Spring Boot app<br/>(public subnets)"]
+        app --> rds[("RDS MySQL, encrypted<br/>(private subnet)")]
+    end
+
+    app <--> s3[("S3 bucket")]
+    app -.->|"StatsD metrics, logs"| cw["CloudWatch"]
+    cw -.->|"CPU alarms:<br/>scale in / out"| app
+
+    subgraph reset["Password reset (serverless)"]
+        direction LR
+        sns["SNS topic"] --> lambda["Lambda"]
+        lambda -->|"token, 15 min TTL"| ddb[("DynamoDB")]
+        lambda --> ses["SES"]
+    end
+    app -->|"reset request"| sns
+    ses -.->|"reset link email"| user
+```
 
 | Area | Services and tools |
 | --- | --- |
@@ -29,7 +52,20 @@
 
 ## Deployment pipeline
 
-![CodeDeploy flow](CodeDeployment.png)
+```mermaid
+flowchart LR
+    commit(["Code commit"]) --> gh["GitHub"]
+    gh -->|"trigger"| ci["CircleCI<br/>run tests, build artifact"]
+    ci -->|"upload artifact"| s3[("S3 bucket")]
+    ci -->|"create deployment"| cd["AWS CodeDeploy"]
+    s3 --> cd
+    cd -->|"in-place rollout,<br/>lifecycle hooks"| asg
+
+    subgraph asg["Auto Scaling group"]
+        e1["EC2"]
+        e2["EC2"]
+    end
+```
 
 1. A merge to the web app triggers CircleCI, which runs the tests in a Docker build container and produces the artifact.
 2. The artifact is copied to S3, and a CodeDeploy deployment rolls it out in place to the instances in the Auto Scaling group. Lifecycle hooks manage traffic during the rollout.
